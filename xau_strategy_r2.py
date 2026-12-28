@@ -26,6 +26,7 @@ EXITS = [(0.8, 1.25), (0.8, 2.0), (1.0, 1.5), (1.0, 3.0)]
 RAW = (0.25, 0.8, 2.0)
 METHODS = ["RULES", "LGBM", "COMBO"]
 PRIMARY = "COMBO"
+FIXED = None                    # รอบ 5: ฟังก์ชันให้คะแนนจับคู่ session/สไตล์ตามตำรา
 SHRINK = 300                    # ดึงค่าเฉลี่ยของกฎที่มีตัวอย่างน้อยเข้าหา 0
 RULES = ["ALWAYS", "TREND20", "TREND5", "PREVDAY", "PREVDAY_FADE", "DAYMOVE", "DAYMOVE_FADE",
          "HOUR_MOM", "HOUR_FADE", "BREAK2H", "TREND_PULL", "TREND_MOM", "VWAP_SIDE"]
@@ -145,7 +146,10 @@ def walk(z, feats, M, mk, times, a):
             p, w = cache[key], r[tr] > 0
             ev = p * r[tr][w].mean() + (1 - p) * r[tr][~w].mean()     # แปลงโอกาสชนะเป็น R คาดหวัง
             ru = rule_score(M, r, half, tr, q)
-            return {"RULES": ru, "LGBM": ev, "COMBO": (ru + ev) / 2}, p
+            out = {"RULES": ru, "LGBM": ev, "COMBO": (ru + ev) / 2}
+            if FIXED is not None:
+                out["TEXTBOOK"] = FIXED(z.iloc[q]) + ev / 100
+            return out, p
 
         best, cache = {}, {}
         for cfg, s in sims.items():
@@ -190,7 +194,7 @@ def extra(z, M, names, mk, res, w):
     ys = sorted(set(year))
     r = mk.run(z, *RAW).r.values
 
-    sec("R1) เทียบ 3 วิธี (Walk-Forward) - วิธีหลักที่กำหนดล่วงหน้าคือ " + PRIMARY)
+    sec(f"R1) เทียบ {len(METHODS)} วิธี (Walk-Forward) - วิธีหลักที่กำหนดล่วงหน้าคือ " + PRIMARY)
     w(x.HEAD)
     for m in METHODS:
         t = res[m]["t"]
@@ -211,7 +215,7 @@ def extra(z, M, names, mk, res, w):
     w(f"{'Year':<6}{'Rules':>7}{'RankCorr':>10}{'Top10% ปีนั้น AvgR':>22}{'ทุกกฎ AvgR':>14}")
     for i in range(1, len(ys)):
         k = (n[:i].sum(0) >= 100) & (n[i] >= 30)
-        if k.sum() < 20:
+        if k.sum() < 10:
             continue
         past = s[:i, k].sum(0) / (n[:i, k].sum(0) + SHRINK)
         now = s[i, k] / n[i, k]

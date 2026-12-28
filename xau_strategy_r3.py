@@ -22,6 +22,7 @@ import xau_strategy as x
 import xau_strategy_r2 as r2
 
 TAG, TITLE, NOTES = "r3", "รอบที่ 3: ค้นหากฎแบบกว้าง", []
+ADJUST = EXTRA = None                                      # จุดต่อขยายสำหรับรอบถัดไป
 MAX_HOLD = 300                                             # แท่ง M1 (ประมาณนาที)
 EVENTS = ["ORB_ASIA", "ORB_LON", "ORB_NY", "PDHL_BREAK", "PDHL_REJECT", "ROUND_BREAK", "ROUND_REJECT",
           "BIGBAR", "SPIKE_WICK", "SQUEEZE_BO", "RUN5", "FIB_PULL", "DIVERGENCE", "M1_FLOW"]
@@ -185,6 +186,8 @@ def main():
     print(f"M1 {len(m1):,} แท่ง | สัญญาณ {len(z):,} | กฎ {len(names)}\nWalk-Forward ...", flush=True)
     mk = x.Market(m1, a)
     mk.stop = np.minimum(mk.stop, np.arange(len(m1)) + MAX_HOLD - 1)
+    if ADJUST:
+        ADJUST(mk, m1)
     res, imp = r2.walk(z, feats, M, mk, m1.index, a)
     rows = []
     w = rows.append
@@ -193,6 +196,8 @@ def main():
     w(f"ต้นทุน   : spread {a.spread} slippage {a.slippage} commission {a.commission} | lock {a.lock}R | min SL {a.min_sl} | objective {a.objective} | ถือสูงสุด {MAX_HOLD} นาที")
     for s in NOTES:
         w(s)
+    if EXTRA:
+        EXTRA(z, mk, res, w)
     significance(z, M, names, mk, w)
     r2.extra(z, M, names, mk, res, w)
     w(f"\n\n########## รายละเอียดของวิธีหลัก {r2.PRIMARY} ##########  (คอลัมน์ SLxATR ในหัวข้อ D หมายถึง SLxADR)")
