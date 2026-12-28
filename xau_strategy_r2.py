@@ -33,7 +33,8 @@ x.RANK_WINDOW = 3000
 x.STRATS = RULES
 
 
-def candidates(m1, m5):
+def features(m5):
+    """ฟีเจอร์รอบ 1 + รายวัน/session (ใช้เฉพาะแท่งที่ปิดแล้ว) และ ADR"""
     sg, pl, _, _, _ = x.build(m5)
     c, h, l, o = m5.c, m5.h, m5.l, m5.o
     day = pd.Series(m5.index.normalize(), index=m5.index)
@@ -57,7 +58,11 @@ def candidates(m1, m5):
     sg["brk"] = (c > h.shift(1).rolling(24).max()).astype(float) - (c < l.shift(1).rolling(24).min()).astype(float)
     pl["drng"], pl["adr_chg"], pl["adr_pct"] = m["drng"], m["adr_chg"], A / c * 100
     pl["day_used"] = pl["day_rng"] * x.rma(pd.concat([h - l, (h - c.shift()).abs(), (l - c.shift()).abs()], axis=1).max(axis=1), 14) / A
+    return sg, pl, A
 
+
+def candidates(m1, m5):
+    sg, pl, A = features(m5)
     t1, last = m1.index, m5["last"].values
     ent = np.minimum(last + 1, len(m1) - 1)
     te = t1[ent]
