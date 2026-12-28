@@ -2,7 +2,7 @@
 """
 XAUUSD M5 - รอบที่ 2: Session + แนวโน้มรายวัน (ต้องวางไว้โฟลเดอร์เดียวกับ xau_strategy.py)
 
-รัน     :  python xau_strategy_r2.py --spread 0.20
+รัน     :  python xau_strategy_r2.py
 ผลลัพธ์ :  output/report_r2.txt  และ  output/trades_r2.csv
 
 ต่างจากรอบที่ 1

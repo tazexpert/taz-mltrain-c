@@ -4,7 +4,7 @@ XAUUSD M5 - ค้นหากลยุทธ์ + LightGBM Walk-Forward (รอ
 
 ติดตั้ง :  pip install -r requirements.txt
 รัน     :  python xau_strategy.py
-           python xau_strategy.py --data data --spread 0.25 --objective winrate
+           python xau_strategy.py --data data --spread 0.14 --objective winrate
 ผลลัพธ์ :  output/report.txt  (ส่งไฟล์นี้กลับมาวิเคราะห์)
            output/trades.csv  (รายการเทรดทุกชุด)
 
@@ -546,7 +546,7 @@ def parse_args():
     ap = argparse.ArgumentParser(description="XAUUSD M5 strategy finder (LightGBM walk-forward)")
     ap.add_argument("--data", default="data")
     ap.add_argument("--out", default="output")
-    ap.add_argument("--spread", type=float, default=0.20, help="spread เป็นราคา (0.200 = 200 จุด แบบ 3 digit)")
+    ap.add_argument("--spread", type=float, default=0.14, help="spread เป็นราคา (0.140 = 140 จุด แบบ 3 digit)")
     ap.add_argument("--slippage", type=float, default=0.02, help="slippage ต่อการเข้า/โดน SL เป็นราคา")
     ap.add_argument("--commission", type=float, default=0.0, help="ค่าคอมไป-กลับต่อออเดอร์ คิดเป็นราคา (7 USD/lot = 0.07)")
     ap.add_argument("--lock", type=float, default=0.2, help="ล็อกกำไรออเดอร์ 2 กี่ RR หลังถึง TP1")
