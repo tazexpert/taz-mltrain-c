@@ -15,6 +15,7 @@ XAUUSD M5 - วิเคราะห์จุดกลับตัว ZigZag: �
 - ราคาสุ่ม = ข้อมูลของคุณเองที่สุ่มกลับทิศแต่ละแท่ง M1 (ความผันผวน เวลา volume เหมือนเดิม แต่ไม่มีรูปแบบทิศทาง)
   pattern บางอย่างพบที่จุดกลับบ่อยโดยธรรมชาติ แม้ราคาจะสุ่มล้วน จึงต้องหักส่วนนี้ออก
 - ฝั่ง Sell ใช้โค้ดเดียวกับ Buy บนราคากลับด้าน
+- "5 แท่ง" = แท่งใดก็ได้ตั้งแต่แท่งที่ 1 ถึง 5 ก่อนจุดกลับ (-1 ถึง -5) และหลังจุดกลับ (+1 ถึง +5) แท่งจุดกลับเอง = แท่ง 0 แยกต่างหาก
 """
 import argparse
 import os
@@ -29,7 +30,8 @@ import xau_strategy_r2 as r2
 import xau_strategy_r5 as r5
 import xau_strategy_r6 as r6
 
-W = 5                    # ดูก่อน/หลังกี่แท่ง
+W = 5                    # ดูก่อน/หลัง 1 ถึงกี่แท่ง
+SHAPE = ["ลงแรง", "ลง", "เล็ก", "ขึ้น", "ขึ้นแรง"]    # เนื้อแท่ง: แรง = เกิน 0.8 ATR, เล็ก = ไม่ถึง 0.2 ATR
 STATE = {                # สภาพตลาด/แท่งเทียน เพิ่มจาก 31 เทคนิคของรอบที่ 6 (เขียนฝั่ง Buy ฝั่ง Sell กลับด้าน)
     "RSI<30": "RSI14 ต่ำกว่า 30 (Sell: เกิน 70)", "RSI<20": "RSI14 ต่ำกว่า 20 (Sell: เกิน 80)",
     "H1_RSI<30": "RSI ของ H1 ต่ำกว่า 30", "BB_OUT": "ปิดนอก Bollinger 2 SD", "BB_OUT3": "ปิดห่างค่าเฉลี่ยเกิน 2.5 SD",
@@ -151,7 +153,30 @@ def prepare(m1):
     D.update(states(-o, -l, -h, -c, v, -sg, day, hour, A, used, -day.map(dd.h)))
     names = r6.NAMES + list(STATE)
     f = lambda S: np.column_stack([np.asarray(pd.Series(np.asarray(S[k])).fillna(False), bool) for k in names])
-    return dict(m5=m5, sg=sg, pl=pl, A=A, names=names, X={1: f(U), -1: f(D)})
+    pc = c.shift(1)
+    atr = x.rma(pd.concat([h - l, (h - pc).abs(), (l - pc).abs()], axis=1).max(axis=1), 14).clip(lower=1e-3)
+    b = ((c - o) / atr).values
+    sh = np.where(np.abs(b) < 0.2, 2, np.where(np.abs(b) > 0.8, 2 + 2 * np.sign(b), 2 + np.sign(b))).astype(np.int64)
+    return dict(m5=m5, sg=sg, pl=pl, A=A, names=names, X={1: f(U), -1: f(D)}, sh={1: sh, -1: 4 - sh})
+
+
+def seq_code(sh, n):
+    """รหัสลำดับแท่ง n แท่งที่จบที่แท่งนี้ (1-3 แท่งใช้ 5 แบบต่อแท่ง, 4-5 แท่งใช้ 3 แบบ เพื่อให้มีตัวอย่างพอ)"""
+    v, k = (sh, 5) if n <= 3 else (1 + np.sign(sh - 2), 3)
+    out = np.zeros(len(v), np.int64)
+    for j in range(n):                                            # แท่งเก่าสุดเป็นหลักแรก
+        q = np.roll(v, n - 1 - j)
+        q[:n - 1 - j] = 0
+        out = out * k + q
+    return out
+
+
+def seq_name(code, n):
+    k, out = (5 if n <= 3 else 3), []
+    for _ in range(n):
+        out.append(SHAPE[code % k] if k == 5 else SHAPE[code % k + 1])
+        code //= k
+    return " > ".join(out[::-1])
 
 
 def window(B, i, a, b):
@@ -173,8 +198,16 @@ def study(m1, zz):
     i = np.r_[P[ok], F[F >= x.WARMUP]]
     dr = -np.r_[K[ok], FK[F >= x.WARMUP]].astype(int)            # 1 = Buy (กลับจาก low)
     y = np.r_[np.ones(ok.sum(), bool), np.zeros((F >= x.WARMUP).sum(), bool)]
-    pre, post = (np.where((dr == 1)[:, None], window(d["X"][1], i, a, b), window(d["X"][-1], i, a, b)) for a, b in ((-W, 0), (1, W)))
-    d.update(i=i, dr=dr, y=y, pre=pre, post=post, yr=d["m5"].index.year.values[i])
+    pre, post = (np.where((dr == 1)[:, None], window(d["X"][1], i, a, b), window(d["X"][-1], i, a, b)) for a, b in ((-W, -1), (1, W)))
+    one = {k: np.where((dr == 1)[:, None], d["X"][1][np.clip(i + k, 0, len(h) - 1)], d["X"][-1][np.clip(i + k, 0, len(h) - 1)]) for k in range(-W, W + 1)}
+    bar = {k: (B.sum(0), B[y].sum(0)) for k, B in one.items()}   # จำนวนครั้งที่พบ และจำนวนที่เป็นจุดกลับจริง แยกทีละแท่ง
+    seq = {}
+    for n in range(1, W + 1):
+        co = {q: seq_code(d["sh"][q], n) for q in (1, -1)}
+        for nm, e in (("ก่อน", -1), ("รวมแท่ง 0", 0), ("หลัง", n)):
+            j = np.clip(i + e, 0, len(h) - 1)
+            seq[nm, n] = np.where(dr == 1, co[1][j], co[-1][j])
+    d.update(i=i, dr=dr, y=y, pre=pre, at=one[0], post=post, bar=bar, seq=seq, yr=d["m5"].index.year.values[i])
     return d
 
 
@@ -238,6 +271,69 @@ def pattern_table(w, d, N, key, title, every):
     return [names[j] for j in np.where(good)[0]], [names[j] for j in np.where(bad)[0]]
 
 
+def by_bar(w, d, N):
+    sec(w, "Z3.1) แต่ละ pattern เกิดที่แท่งไหน (โอกาสเป็นจุดกลับจริงที่เกินราคาสุ่ม หน่วยจุด %)")
+    w("-5 ถึง -1 = ก่อนจุดกลับ | 0 = แท่งจุดกลับ | +1 ถึง +5 = หลังจุดกลับ | * = น่าเชื่อ (|z| > 4) | . = พบน้อยกว่า 100 ครั้ง")
+    base, nb = d["y"].mean(), np.concatenate([q["y"] for q in N]).mean()
+    ks = list(range(-W, W + 1))
+    G, Z, C = (np.full((len(d["names"]), len(ks)), np.nan) for _ in range(3))
+    for c, k in enumerate(ks):
+        n, g = d["bar"][k]
+        m, q = (sum(t["bar"][k][u] for t in N) for u in (0, 1))
+        p, e = g / np.maximum(n, 1), q / np.maximum(m, 1)
+        se = np.sqrt(np.maximum(p * (1 - p), .01) / np.maximum(n, 1) + np.maximum(e * (1 - e), .01) / np.maximum(m, 1))
+        ok = (n >= 100) & (m >= 100)
+        G[ok, c], Z[ok, c] = (((p - base) - (e - nb)) * 100)[ok], (((p - base) - (e - nb)) / se)[ok]
+        C[:, c] = n
+    w(f"{'Pattern':<15}" + "".join(f"{k:>+8}" if k else f"{0:>8}" for k in ks))
+    top = np.nan_to_num(np.nanmax(np.where(np.isnan(Z), -99, Z), axis=1), nan=-99)
+    for j in np.argsort(-top):
+        if top[j] <= -99:
+            continue
+        w(f"{d['names'][j]:<15}" + "".join(f"{'.':>8}" if np.isnan(G[j, c]) else f"{G[j, c]:>7.1f}{'*' if abs(Z[j, c]) > 4 else ' '}" for c in range(len(ks))))
+    w("\nพบที่จุดกลับจริงกี่ % ในแต่ละแท่ง (10 pattern แรกจากตารางบน)")
+    w(f"{'Pattern':<15}" + "".join(f"{k:>+8}" if k else f"{0:>8}" for k in ks))
+    for j in np.argsort(-top)[:10]:
+        w(f"{d['names'][j]:<15}" + "".join(f"{d['bar'][k][1][j] / d['y'].sum() * 100:>8.1f}" for k in ks))
+
+
+def sequences(w, d, N):
+    sec(w, "Z3.2) รูปแบบที่ประกอบจากแท่งเทียน 1-5 แท่งเรียงกัน")
+    w("เขียนฝั่ง Buy จากแท่งเก่าไปใหม่ (Sell กลับด้าน: ขึ้น <-> ลง) | แรง = เนื้อแท่งเกิน 0.8 ATR | เล็ก = ไม่ถึง 0.2 ATR | แบบ 4-5 แท่งไม่แยกความแรง")
+    w("ก่อน = จบที่แท่ง -1 | รวมแท่ง 0 = จบที่แท่งจุดกลับ | หลัง = เริ่มที่แท่ง +1 | ** = z > 4.2, ดีกว่าสุ่มทั้ง Buy และ Sell และเกือบทุกปี | xx = ตรงข้าม")
+    y, dr, yr = d["y"], d["dr"], d["yr"]
+    ny = np.concatenate([q["y"] for q in N])
+    base, nb = y.mean(), ny.mean()
+    ys = [t for t in sorted(set(yr)) if (yr == t).sum() > 100]
+    found, total = [], 0
+    for nm in ("ก่อน", "รวมแท่ง 0", "หลัง"):
+        rows = []
+        for n in range(1, W + 1):
+            v, nv = d["seq"][nm, n], np.concatenate([q["seq"][nm, n] for q in N])
+            L = 5 ** n if n <= 3 else 3 ** n
+            cnt = lambda a, wt=None: np.bincount(a, weights=wt, minlength=L).astype(float)
+            c, m = cnt(v), cnt(nv)
+            p, q = cnt(v, y) / np.maximum(c, 1), cnt(nv, ny) / np.maximum(m, 1)
+            g, u = p - base, q - nb
+            z = (g - u) / np.sqrt(np.maximum(p * (1 - p), .01) / np.maximum(c, 1) + np.maximum(q * (1 - q), .01) / np.maximum(m, 1))
+            use = np.where((c >= 100) & (m >= 100))[0]
+            total += len(use)
+            sd = {t: cnt(v[dr == t], y[dr == t]) / np.maximum(cnt(v[dr == t]), 1) - y[dr == t].mean() for t in (1, -1)}
+            con = sum((cnt(v[yr == t], y[yr == t]) / np.maximum(cnt(v[yr == t]), 1) - y[yr == t].mean() > u).astype(int) for t in ys)
+            for k in use:
+                hi = z[k] > 4.2 and min(sd[1][k], sd[-1][k]) > u[k] and con[k] >= len(ys) - 1
+                lo = z[k] < -4.2 and max(sd[1][k], sd[-1][k]) < u[k] and con[k] <= 1
+                rows.append((z[k], hi, lo, n, k, f"{seq_name(k, n):<42}{c[k]:>7.0f}{p[k]*100:>8.1f}{g[k]*100:>7.1f}{u[k]*100:>8.1f}{sd[1][k]*100:>8.1f}"
+                             f"{sd[-1][k]*100:>8.1f}{z[k]:>7.1f}{con[k]:>3}/{len(ys)} {'**' if hi else 'xx' if lo else ''}"))
+        rows.sort(key=lambda t: -t[0])
+        w(f"\n[{nm}]  {'ลำดับแท่ง':<33}{'N':>7}{'จริง%':>8}{'+/-':>7}{'สุ่ม+/-':>8}{'Buy+/-':>8}{'Sell+/-':>8}{'z':>7}{'ปี':>5}")
+        for t in rows[:12] + [(0, 0, 0, 0, 0, "   ... (แย่ที่สุด)")] + rows[-4:]:
+            w(t[5])
+        found += [(nm, t[3], t[4], t[1]) for t in rows if t[1] or t[2]]
+    w(f"\nทดสอบ {total} รูปแบบ | ผ่านเกณฑ์ ** {sum(f[3] for f in found)} แบบ | xx {sum(not f[3] for f in found)} แบบ")
+    return found
+
+
 def anatomy(w, d):
     sec(w, "Z4) หน้าตาเฉลี่ยแท่งต่อแท่ง ก่อน/หลังจุดกลับ (Buy และ Sell รวมกัน โดยกลับด้านฝั่ง Sell ให้เป็นทิศเดียวกัน)")
     m5 = d["m5"]
@@ -289,7 +385,7 @@ def combos(w, d, N):
     return [(a, c) for a, c, _ in keep[:10]], cut
 
 
-def forward(w, d, m1, a, pairs, cut):
+def forward(w, d, m1, a, pairs, cut, seqs):
     sec(w, "Z6) ถ้าเห็น pattern แล้วเข้าเทรดทันที (ไม่รู้อนาคต ไม่รู้ว่าเป็นจุดกลับหรือไม่) SL=0.2xADR TP1=0.8 TP2=2.0 หัก spread แล้ว")
     mk = x.Market(m1, a)
     mk.stop = np.minimum(mk.stop, np.arange(len(m1)) + 299)
@@ -311,7 +407,7 @@ def forward(w, d, m1, a, pairs, cut):
     def test(fn):
         out = []
         for s in (1, -1):
-            t = fn(d["X"][s])
+            t = fn(d["X"][s], s)
             i = np.where(t & ~np.r_[False, t[:-1]] & ok)[0]
             z = pd.DataFrame({"_e": ent[i], "dir": s, "_atr": A[i], "_t": te[i]})
             z["r"] = mk.run(z, 0.2, 0.8, 2.0).r.values if len(z) else []
@@ -321,9 +417,9 @@ def forward(w, d, m1, a, pairs, cut):
         g = z.r.groupby(z._t.dt.normalize()).sum()
         return z, g.sum() / max(np.sqrt((g ** 2).sum()), 1e-9)
     rs = np.random.default_rng(0).random(len(m5)) < 0.05
-    rows = [("(เข้าแบบสุ่ม)", *test(lambda X: rs))]
+    rows = [("(เข้าแบบสุ่ม)", *test(lambda X, s: rs))]
     for j, k in enumerate(names):
-        rows.append((k, *test(lambda X: X[:, j])))
+        rows.append((k, *test(lambda X, s: X[:, j])))
     w("ใกล้จุดกลับ% = สัญญาณที่อยู่ในระยะ 5 แท่งจากจุดกลับจริงในทิศเดียวกัน | t ต้องเกินประมาณ 3 จึงน่าเชื่อ")
     head = f"{'Pattern':<30}{'N':>8}{'ใกล้จุดกลับ%':>13}{'Win%':>7}{'BE%':>7}{'AvgR':>8}{'t':>7}{'Buy R':>8}{'Sell R':>8}{'+ปี':>6}"
     w(head)
@@ -341,14 +437,20 @@ def forward(w, d, m1, a, pairs, cut):
         show(*q)
     win = [k for k, z, t in rows[1:] if t > 3 and len(z) >= 50]
     if pairs:
-        w(f"\nคู่ pattern 10 อันดับแรกจาก Z5 (นับเฉพาะปี {cut} เป็นต้นไป ซึ่งไม่ได้ใช้เลือกคู่) เข้าเมื่อครบทั้งสองอย่างใน 6 แท่ง")
+        w(f"\nคู่ pattern 10 อันดับแรกจาก Z5 (นับเฉพาะปี {cut} เป็นต้นไป ซึ่งไม่ได้ใช้เลือกคู่) เข้าเมื่อครบทั้งสองอย่างใน 5 แท่ง")
         w(head)
         for p, q in pairs:
-            roll = lambda b: pd.Series(b).rolling(W + 1, min_periods=1).max().values > 0
-            z, _ = test(lambda X: roll(X[:, p]) & roll(X[:, q]))
+            roll = lambda b: pd.Series(b).rolling(W, min_periods=1).max().values > 0
+            z, _ = test(lambda X, s: roll(X[:, p]) & roll(X[:, q]))
             z = z[z._t.dt.year >= cut]
             g = z.r.groupby(z._t.dt.normalize()).sum()
             show(names[p] + " + " + names[q], z, g.sum() / max(np.sqrt((g ** 2).sum()), 1e-9))
+    use = [q for q in seqs if q[3] and q[0] != "หลัง"][:10]
+    if use:
+        w("\nลำดับแท่งที่ได้ ** จาก Z3.2 เข้าเมื่อแท่งสุดท้ายของลำดับปิด (เลือกจากข้อมูลชุดเดียวกัน ตัวเลขจึงดีเกินจริงได้)")
+        w(head)
+        for nm, n, k, _ in use:
+            show(seq_name(k, n)[:42], *test(lambda X, s: seq_code(d["sh"][s], n) == k))
     return win
 
 
@@ -418,8 +520,8 @@ def leg_report(w, d, N, a):
         w(f"{hr:>8}{len(g):>9}{len(g)/len(T)*100:>10.1f}{g.leg.mean():>13.2f}{g.usd.mean():>11.2f}{g.bars.mean():>11.0f}{s1.get(hr, np.nan):>8.1f}{s0.get(hr, np.nan):>8.1f}")
 
     ns = int(d["ok"].sum())
-    pre = d["pre"][:ns][np.searchsorted(np.where(d["ok"])[0], j)]
-    w("\nPattern ก่อนจุดกลับ (5 แท่ง) กับความยาวขาที่ตามมา: ยาวกว่าขาที่ไม่มี pattern หรือไม่ (|z| > 3.5 จึงน่าเชื่อ)")
+    pre = (d["pre"] | d["at"])[:ns][np.searchsorted(np.where(d["ok"])[0], j)]
+    w("\nPattern ก่อนหรือที่จุดกลับ (แท่ง -5 ถึง 0) กับความยาวขาที่ตามมา: ยาวกว่าขาที่ไม่มี pattern หรือไม่ (|z| > 3.5 จึงน่าเชื่อ)")
     w(f"{'Pattern':<15}{'N':>7}{'มี':>7}{'ไม่มี':>7}{'ต่าง':>7}{'z':>7}{'Buyต่าง':>9}{'Sellต่าง':>9}")
     out, g = [], T.leg.values
     for i, k in enumerate(d["names"]):
@@ -501,7 +603,7 @@ def main():
     w = rows.append
     w("รายงาน XAUUSD M5 - วิเคราะห์จุดกลับตัว ZigZag")
     w(f"ข้อมูล   : {m1.index[0]} ถึง {m1.index[-1]} | {inf['files']} ไฟล์ | M1 {inf['rows']:,} แท่ง | เดือนที่ขาด: {', '.join(inf['missing']) or 'ไม่มี'}")
-    w(f"ZigZag   : กลับตัวอย่างน้อย {b.zz} x ADR | ดู pattern ก่อน/หลัง {W} แท่ง | ราคาสุ่มเทียบ {len(N)} ชุด | spread {b.spread}")
+    w(f"ZigZag   : กลับตัวอย่างน้อย {b.zz} x ADR | ดู pattern 1 ถึง {W} แท่งก่อน และ 1 ถึง {W} แท่งหลังจุดกลับ | ราคาสุ่มเทียบ {len(N)} ชุด | spread {b.spread}")
     at = len(rows)
     y, yr = d["y"], d["yr"]
     days = m1.index.normalize().nunique()
@@ -514,18 +616,21 @@ def main():
     for t, g in T.groupby(T.t.dt.year):
         w(f"{t:>6}{len(g):>9}{g.usd.mean():>13.2f}{g.leg.mean():>13.2f}{g.leg.median():>10.2f}{g.bars.mean():>11.0f}{g.leg[g.s > 0].mean():>11.2f}{g.leg[g.s < 0].mean():>10.2f}")
     al = np.arange(x.WARMUP, len(d["m5"]) - W, 7)
-    every = {k: (window(d["X"][1], al, *r).mean(0) + window(d["X"][-1], al, *r).mean(0)) / 2 for k, r in (("pre", (-W, 0)), ("post", (1, W)))}
-    g1, b1 = pattern_table(w, d, N, "pre", f"Z2) Pattern ก่อนถึงจุดกลับ (แท่งที่ -{W} ถึง 0)", every)
-    g2, b2 = pattern_table(w, d, N, "post", f"Z3) Pattern หลังจุดกลับ (แท่งที่ +1 ถึง +{W}) ใช้ยืนยันการกลับตัว", every)
+    every = {k: (window(d["X"][1], al, *r).mean(0) + window(d["X"][-1], al, *r).mean(0)) / 2 for k, r in (("pre", (-W, -1)), ("post", (1, W)))}
+    g1, b1 = pattern_table(w, d, N, "pre", f"Z2) Pattern ก่อนถึงจุดกลับ (เกิดในแท่งใดก็ได้ตั้งแต่ 1 ถึง {W} แท่งก่อน)", every)
+    g2, b2 = pattern_table(w, d, N, "post", f"Z3) Pattern หลังจุดกลับ (เกิดในแท่งใดก็ได้ตั้งแต่ 1 ถึง {W} แท่งหลัง) ใช้ยืนยันการกลับตัว", every)
+    by_bar(w, d, N)
+    seqs = sequences(w, d, N)
     anatomy(w, d)
     print(f"  ทดสอบคู่ pattern และการเข้าเทรด ({time.time() - t0:.0f} วินาที)", flush=True)
     pairs, cut = combos(w, d, N)
-    win = forward(w, d, m1, a, pairs, cut)
+    win = forward(w, d, m1, a, pairs, cut, seqs)
     T, j, rho = leg_report(w, d, N, a)
     s = ["", "สรุปอัตโนมัติ",
          f"  ก่อนจุดกลับ  : pattern ที่ช่วยบอกจุดกลับจริงทั้ง Buy และ Sell เกินราคาสุ่ม {len(g1)} แบบ: {', '.join(g1) or '-'}",
          f"                 pattern ที่ยิ่งเห็นยิ่งไม่ใช่จุดกลับ {len(b1)} แบบ: {', '.join(b1) or '-'}",
          f"  หลังจุดกลับ  : ช่วยยืนยัน {len(g2)} แบบ: {', '.join(g2) or '-'} | เตือนว่าหลอก {len(b2)} แบบ: {', '.join(b2) or '-'}",
+         f"  ลำดับแท่ง 1-5 : ผ่านเกณฑ์ {sum(q[3] for q in seqs)} แบบ (ดู Z3.2)",
          f"  เข้าเทรดจริง : pattern ที่กำไรหลังหักต้นทุนและ t > 3 มี {len(win)} แบบ: {', '.join(win) or '-'}",
          f"  ความยาวขา   : ทำนายได้ {rho:.3f} (0 = ไม่ได้เลย, 1 = แม่นยำ)"]
     rows[at:at] = s
@@ -533,7 +638,7 @@ def main():
     sel = np.searchsorted(np.where(d["ok"])[0], j)
     lab = lambda B: ["|".join(nm[r]) for r in B[:ns][sel]]
     pd.DataFrame({"pivot_time": T.t, "side": np.where(T.s > 0, "BUY", "SELL"), "price": T.px.round(3), "confirm_time": T.tc, "leg_usd": T.usd.round(3),
-                  "leg_adr": T.leg.round(3), "leg_bars": T.bars, "before": lab(d["pre"]), "after": lab(d["post"])}).to_csv(
+                  "leg_adr": T.leg.round(3), "leg_bars": T.bars, "before": lab(d["pre"]), "at_pivot": lab(d["at"]), "after": lab(d["post"])}).to_csv(
         os.path.join(b.out, "zigzag_pivots.csv"), index=False, encoding="utf-8-sig")
     txt = "\n".join(rows) + "\n"
     path = os.path.join(b.out, "report_zigzag.txt")
