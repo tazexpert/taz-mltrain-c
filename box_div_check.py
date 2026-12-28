@@ -5,7 +5,7 @@ XAUUSD M5 - ตรวจความทนทานของแบบเดี�
 
 รัน     :  python box_div_check.py
 ผลลัพธ์ :  output/report_boxdiv.txt (ส่งไฟล์นี้กลับมา)  และ  output/trades_boxdiv.csv
-ข้อมูลปีอื่น (เช่นก่อน 2021) :  python box_div_check.py --data โฟลเดอร์อื่น --out output_old
+ข้อมูลปีอื่น (เช่นก่อน 2021) :  python box_div_check.py --data data_old --out output_old --before 2021
 
 กฎ Buy (Sell กลับด้าน) ทุกอย่างใช้แท่งที่ปิดแล้ว:
  1. กรอบสะสม: อย่างน้อย 6 แท่งติดกัน กรอบ high-low ไม่เกิน 3 เท่าของ ATR เฉลี่ย 1 วัน แล้วมีแท่งปิดเหนือกรอบ
@@ -221,6 +221,7 @@ def main():
     ap.add_argument("--null", type=int, default=20, help="จำนวนชุดราคาสุ่ม")
     ap.add_argument("--grid", type=int, default=100, help="จำนวนชุดค่าที่สุ่มขยับพร้อมกัน")
     ap.add_argument("--spread", type=float, default=0.14)
+    ap.add_argument("--before", type=int, default=0, help="ใช้เฉพาะข้อมูลก่อนปีนี้ และตัดสินแบบข้อมูลที่ไม่เคยใช้")
     a = ap.parse_args()
     for f in (sys.stdout, sys.stderr):
         try:
@@ -232,6 +233,11 @@ def main():
     t0 = time.time()
     print("อ่านข้อมูล ...", flush=True)
     m1, inf = x.load_m1(a.data)
+    if a.before:
+        m1 = m1[m1.index.year < a.before]
+        if not len(m1):
+            sys.exit(f"ไม่มีข้อมูลก่อนปี {a.before}")
+        inf["rows"] = len(m1)
     D = Data(m1)
     rows = []
     w = rows.append
@@ -369,9 +375,24 @@ def main():
         k = max(cmp_["ค่าเดิม t"], cmp_["ขยับค่า: t เฉลี่ย"])
         C.append(("ราคาสุ่มทำได้ดีเท่านี้ไม่เกิน 5%", k <= .05 * len(nb), f"{k}/{len(nb)}"))
     npass = sum(bool(c[1]) for c in C)
-    rows[at:at] = ["", f"สรุปอัตโนมัติ: ผ่าน {npass}/{len(C)} ข้อ"] + [f"  {'ผ่าน    ' if ok else 'ไม่ผ่าน '} {nm}: {v}" for nm, ok, v in C] + [
+    verdict = []
+    if a.before:                                              # เกณฑ์นี้เขียนไว้ก่อนได้ข้อมูลเก่า ห้ามแก้หลังเห็นผล
+        t = tval(base)
+        few = len(nb) and cmp_["ค่าเดิม t"] > .05 * len(nb)
+        if len(base) < 100:
+            v = "ข้อมูลไม่พอ (ต้องมีอย่างน้อย 100 ชุด)"
+        elif b_avg >= .05 and t >= 2 and not few:
+            v = "ผ่าน: ผลเกิดซ้ำบนข้อมูลที่ไม่เคยใช้ ควรทดลองต่อใน demo"
+        elif b_avg < .05:
+            v = "ไม่ผ่าน: ผลเดิมเป็นความบังเอิญ ควรเลิกใช้แบบนี้"
+        else:
+            v = "ก้ำกึ่ง: เป็นบวกแต่หลักฐานไม่พอ ยังไม่ควรใช้เงินจริง"
+        verdict = ["", f"*** คำตัดสินบนข้อมูลก่อนปี {a.before}: {v}", f"    {len(base)} ชุด AvgR {b_avg:+.3f} t {t:.2f} (ปี 2021-2026 ได้ +0.153)",
+                   "    เกณฑ์: อย่างน้อย 100 ชุด | ผ่าน = AvgR >= 0.05, t >= 2 และดีกว่าราคาสุ่ม 95% | ไม่ผ่าน = AvgR < 0.05 | ใช้ค่าเดิมเท่านั้น ไม่เลือกจาก V3-V6"]
+    note = ["  หมายเหตุ: ใช้คำตัดสินด้านบนเป็นหลัก รายการนี้เป็นข้อมูลประกอบ"] if a.before else [
         "  หมายเหตุ: แบบนี้ถูกเลือกมาจากการลองราว 7,500 คู่บนข้อมูลปี 2021-2026 ชุดเดียวกัน ตัวเลขบนข้อมูลชุดนั้นจึงยังดีเกินจริงแม้ผ่านทุกข้อ",
         "  หลักฐานที่เชื่อได้จริงคือข้อมูลที่ไม่เคยใช้: ปีก่อน 2021 (--data โฟลเดอร์อื่น) หรือบัญชี demo ต่อจากนี้"]
+    rows[at:at] = verdict + ["", f"สรุปอัตโนมัติ: ผ่าน {npass}/{len(C)} ข้อ"] + [f"  {'ผ่าน    ' if ok else 'ไม่ผ่าน '} {nm}: {v}" for nm, ok, v in C] + note
     txt = "\n".join(rows) + "\n"
     path = os.path.join(a.out, "report_boxdiv.txt")
     with open(path, "w", encoding="utf-8-sig") as f:
