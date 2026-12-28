@@ -209,7 +209,7 @@ def build(m5):
     L["ENGULF"] = (pb < 0) & bull & (c > o.shift(1)) & (o <= pc) & (r14 < 55) & (c > e600)
     S["ENGULF"] = (pb > 0) & bear & (c < o.shift(1)) & (o >= pc) & (r14 > 45) & (c < e600)
     return (pd.DataFrame(signed), pd.DataFrame(plain),
-            pd.DataFrame(L)[STRATS], pd.DataFrame(S)[STRATS], atr)
+            pd.DataFrame(L), pd.DataFrame(S), atr)
 
 
 def make_candidates(m1, m5):
@@ -444,12 +444,12 @@ def line(name, r):
             f"{s['pf']:>7.2f}{s['dd']:>9.1f}{s['ls']:>9}")
 
 
-def report(t, info, base, imp, cand, mk, days, a, w):
+def report(t, info, base, imp, cand, mk, days, a, w, raw=(3.0, 0.8, 2.0), unit="ATR"):
     def sec(x):
         w("\n" + "=" * 82 + "\n" + x + "\n" + "=" * 82)
 
-    sec("A) กลยุทธ์พื้นฐานแต่ละแบบ ไม่มี ML (นับทุกสัญญาณ ซ้อนกันได้) SL=3xATR TP1=0.8 TP2=2.0")
-    s = mk.run(cand, 3.0, 0.8, 2.0)
+    sec(f"A) กลยุทธ์พื้นฐานแต่ละแบบ ไม่มี ML (นับทุกสัญญาณ ซ้อนกันได้) SL={raw[0]:g}x{unit} TP1={raw[1]} TP2={raw[2]}")
+    s = mk.run(cand, *raw)
     w(HEAD)
     for n in STRATS:
         w(line(n, s.r[cand[n] == 1]))
@@ -542,7 +542,7 @@ def save_trades(t, times, mk, path):
     f.to_csv(path, index=False, float_format="%.3f")
 
 
-def main():
+def parse_args():
     ap = argparse.ArgumentParser(description="XAUUSD M5 strategy finder (LightGBM walk-forward)")
     ap.add_argument("--data", default="data")
     ap.add_argument("--out", default="output")
@@ -556,6 +556,11 @@ def main():
     a = ap.parse_args()
     if not 0 <= a.lock < min(x[0] for x in EXITS):
         ap.error("--lock ต้องอยู่ระหว่าง 0 ถึงน้อยกว่า TP1")
+    return a
+
+
+def main():
+    a = parse_args()
     for s in (sys.stdout, sys.stderr):
         try:
             s.reconfigure(encoding="utf-8", errors="replace")
