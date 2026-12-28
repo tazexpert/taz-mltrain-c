@@ -21,6 +21,7 @@ import pandas as pd
 import xau_strategy as x
 import xau_strategy_r2 as r2
 
+TAG, TITLE, NOTES = "r3", "รอบที่ 3: ค้นหากฎแบบกว้าง", []
 MAX_HOLD = 300                                             # แท่ง M1 (ประมาณนาที)
 EVENTS = ["ORB_ASIA", "ORB_LON", "ORB_NY", "PDHL_BREAK", "PDHL_REJECT", "ROUND_BREAK", "ROUND_REJECT",
           "BIGBAR", "SPIKE_WICK", "SQUEEZE_BO", "RUN5", "FIB_PULL", "DIVERGENCE", "M1_FLOW"]
@@ -187,20 +188,22 @@ def main():
     res, imp = r2.walk(z, feats, M, mk, m1.index, a)
     rows = []
     w = rows.append
-    w("รายงาน XAUUSD M5 - รอบที่ 3: ค้นหากฎแบบกว้าง")
+    w("รายงาน XAUUSD M5 - " + TITLE)
     w(f"ข้อมูล   : {m1.index[0]} ถึง {m1.index[-1]} | {inf['files']} ไฟล์ | M1 {inf['rows']:,} แท่ง | เดือนที่ขาด: {', '.join(inf['missing']) or 'ไม่มี'}")
     w(f"ต้นทุน   : spread {a.spread} slippage {a.slippage} commission {a.commission} | lock {a.lock}R | min SL {a.min_sl} | objective {a.objective} | ถือสูงสุด {MAX_HOLD} นาที")
+    for s in NOTES:
+        w(s)
     significance(z, M, names, mk, w)
     r2.extra(z, M, names, mk, res, w)
     w(f"\n\n########## รายละเอียดของวิธีหลัก {r2.PRIMARY} ##########  (คอลัมน์ SLxATR ในหัวข้อ D หมายถึง SLxADR)")
     p = res[r2.PRIMARY]
     x.report(p["t"], p["info"], p["base"], imp, z, mk, m1.index.normalize().unique(), a, w, raw=r2.RAW, unit="ADR")
     txt = "\n".join(rows) + "\n"
-    path = os.path.join(a.out, "report_r3.txt")
+    path = os.path.join(a.out, f"report_{TAG}.txt")
     with open(path, "w", encoding="utf-8-sig") as f:
         f.write(txt)
     if p["t"] is not None:
-        x.save_trades(p["t"], m1.index, mk, os.path.join(a.out, "trades_r3.csv"))
+        x.save_trades(p["t"], m1.index, mk, os.path.join(a.out, f"trades_{TAG}.csv"))
     print("\n" + txt + f"บันทึกแล้ว: {path} | ใช้เวลา {time.time() - t0:.0f} วินาที")
 
 

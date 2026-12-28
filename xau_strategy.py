@@ -52,10 +52,12 @@ STRATS = ["TREND_PB", "BB_REV", "BREAKOUT", "SWEEP", "SUPERTREND",
 
 
 # ---------------------------------------------------------------- ข้อมูล
-def load_m1(folder):
+def load_m1(folder, symbol="XAUUSD"):
     files = sorted(f for f in glob.glob(os.path.join(folder, "*.csv"))
-                   if re.match(r"XAUUSD_\d{4}_\d{2}\.csv$", os.path.basename(f), re.I))
+                   if re.match(symbol + r"_\d{4}_\d{2}\.csv$", os.path.basename(f), re.I))
     if not files:
+        if symbol != "XAUUSD":
+            return None, None
         sys.exit(f"ไม่พบไฟล์ XAUUSD_YYYY_MM.csv ใน '{folder}'")
     parts = []
     for f in files:
