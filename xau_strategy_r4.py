@@ -3,7 +3,7 @@
 XAUUSD M5 - รอบที่ 4: ใช้ตลาดอื่นช่วยทำนายทอง (EURUSD, USDJPY, XAGUSD, US500)
 (ต้องวางไว้โฟลเดอร์เดียวกับ xau_strategy.py, xau_strategy_r2.py, xau_strategy_r3.py)
 
-เตรียมข้อมูล :  data/EURUSD_2021_01.csv ฯลฯ รูปแบบเดียวกับ XAUUSD (ใช้ export_mt5.py ดึงได้)
+เตรียมข้อมูล :  data/EURUSD_2021_01.csv ฯลฯ รูปแบบเดียวกับ XAUUSD (ใช้ import_histdata.py หรือ export_mt5.py)
                มีไม่ครบทุกตัวก็รันได้ แต่ต้องมีอย่างน้อย 1 ตัว
 รัน         :  python xau_strategy_r4.py
 ผลลัพธ์     :  output/report_r4.txt  และ  output/trades_r4.csv
@@ -102,7 +102,7 @@ def setup(folder, gold):
     for n in r3.NOTES:
         print(n, flush=True)
     if not AUX:
-        sys.exit("ไม่พบข้อมูลตลาดอื่นใน data ให้รัน export_mt5.py ก่อน "
+        sys.exit("ไม่พบข้อมูลตลาดอื่นใน data ให้รัน import_histdata.py หรือ export_mt5.py ก่อน "
                  "หรือวางไฟล์ เช่น data/EURUSD_2021_01.csv (รูปแบบเดียวกับ XAUUSD)")
     keys = sorted(set(AUX) | ({"USD"} if {"EURUSD", "USDJPY"} <= set(AUX) else set()))
     r3.EVENTS = names_for(keys)
