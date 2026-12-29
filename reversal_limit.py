@@ -173,7 +173,11 @@ def label(j, k):
 
 class Data(rc.Data):
     def __init__(self, m1, a, off=0):
+        m1 = m1.copy(deep=False)
+        m1.index = pd.DatetimeIndex(m1.index.values)               # index แยก: แคชของ pandas จะถูกคืนเมื่อสร้างเสร็จ
         super().__init__(m1, a, off)
+        self.m1 = None
+        del self.R, self.X, self.why
         k = self.mk
         gp = m1.groupby((m1.index - pd.Timedelta(minutes=off)).floor("5min").values)
         h, l, c = gp.h.max(), gp.l.min(), gp.c.last()
@@ -204,7 +208,7 @@ class Data(rc.Data):
         for v, d in zip(self.level, self.dl):
             for t1, t2 in EX:
                 out.append(sim_limit(self.e, self.d, v, d, k.o, k.h, k.l, k.c, k.stop, self.until, wait, t1, t2, rc.LOCK, spread, slip, pen))
-        return [np.column_stack([q[j] for q in out]) for j in range(4)]
+        return [np.column_stack([q[j].astype(t) for q in out]) for j, t in enumerate((np.float64, np.int32, np.int8, np.int32))]
 
     def table2(self, y0, ny, R=None, X=None):
         return score(MASK, self.bar, self.side, self.bits, self.ok, self.e, self.X if X is None else X, self.R if R is None else R, self.day, self.yr - y0, ny)
@@ -297,8 +301,10 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     t0 = time.time()
     print("อ่านข้อมูล ...", flush=True)
-    A, B = x.load_m1(a.old)[0], x.load_m1(a.data)[0]
-    A, B = A[A.index.year < SPLIT], B[B.index.year >= SPLIT]
+    A = x.load_m1(a.old)[0]
+    A = A[A.index.year < SPLIT]
+    B = x.load_m1(a.data)[0]
+    B = B[B.index.year >= SPLIT]
     if A.index.year.nunique() < 3 or B.index.year.nunique() < 3:
         sys.exit("ต้องมีข้อมูลอย่างน้อย 3 ปี ทั้งก่อนปี 2021 (data_old) และตั้งแต่ปี 2021 (data)")
     m1 = pd.concat([A, B])
@@ -470,4 +476,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (MemoryError, pd.errors.ParserError) as e:
+        if not isinstance(e, MemoryError) and "out of memory" not in str(e):
+            raise
+        sys.exit("\nแรมเครื่องไม่พอ (โปรแกรมนี้ต้องการแรมว่างราว 2 GB): ปิด Python ที่ค้างอยู่และโปรแกรมอื่นใน Task Manager แล้วรันใหม่")
